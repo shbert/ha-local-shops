@@ -1,0 +1,40 @@
+{
+  "title": "Local Shops",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Local Shops einrichten",
+        "description": "Beobachtet lokale Geschäfte und Stadtveranstaltungen einer Stadt. Optional kann ein privater, nur lesbarer iCalendar-Feed (z. B. ein geteilter Google-Kalender) mit Stadtterminen verbunden werden — das Feld leer lassen, wenn keiner vorhanden ist.\n\nNach der Einrichtung startet die Installation mit einem leeren Stadtprofil. Geschäfte können manuell angelegt oder unter „Verwalten“ per Stadtprofil-Import aus einer anderen Local-Shops-Installation übernommen werden.\n\n{ai_status}",
+        "data": {
+          "city_name": "Stadt",
+          "calendar_url": "Private iCalendar-URL (optional)",
+          "refresh_hours": "Prüfintervall in Stunden"
+        }
+      }
+    },
+    "error": {
+      "city_required": "Bitte einen Stadtnamen angeben.",
+      "cannot_connect": "Die Kalenderquelle konnte nicht gelesen werden."
+    },
+    "abort": {
+      "single_instance_allowed": "Local Shops ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Recherche und Kalender",
+        "description": "Konfiguration für das Stadtprofil dieser Installation. Der private Kalender gehört ausschließlich zur oben gewählten Stadt. Günstige Quellenprüfungen laufen nach diesem Intervall; ein manueller Prüflauf ist jederzeit im Dashboard möglich.\n\n{ai_status}",
+        "data": {
+          "city_name": "Stadt",
+          "calendar_url": "Private iCalendar-URL (optional)",
+          "refresh_hours": "Prüfintervall in Stunden"
+        }
+      }
+    },
+    "error": {
+      "city_required": "Bitte einen Stadtnamen angeben.",
+      "cannot_connect": "Die Kalenderquelle konnte nicht gelesen werden."
+    }
+  }
+}

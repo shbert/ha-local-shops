@@ -1,0 +1,14 @@
+{
+  "domain": "local_shops",
+  "name": "Local Shops",
+  "config_flow": true,
+  "integration_type": "service",
+  "single_config_entry": true,
+  "codeowners": [
+    "@shbert"
+  ],
+  "documentation": "https://github.com/shbert/ha-local-shops",
+  "iot_class": "local_push",
+  "version": "0.8.0",
+  "issue_tracker": "https://github.com/shbert/ha-local-shops/issues"
+}
