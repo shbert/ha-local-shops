@@ -87,7 +87,7 @@ def build_fact(
         "confidence": "confirmed_by_user",
         "provenance": "user_upload",
         "observed_at": observed_at.isoformat(),
-        "evidence": {"inbox_item_id": inbox_item["id"], "sha256": inbox_item["sha256"], "image_url": inbox_item["image_url"]},
+        "evidence": {"inbox_item_id": inbox_item["id"], **{key: inbox_item[key] for key in ("sha256", "image_url", "source_url") if inbox_item.get(key)}},
     }
     if intervals:
         fact["intervals"] = intervals

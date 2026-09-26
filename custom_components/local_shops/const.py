@@ -7,7 +7,7 @@ CONF_CITY_NAME = "city_name"
 DEFAULT_CITY_NAME = ""
 PLATFORMS = ["sensor", "button", "calendar"]
 PANEL_URL_PATH = "local-shops"
-PANEL_MODULE_URL = "/local_shops_static/local-shops-panel.js?v=0.8.0"
+PANEL_MODULE_URL = "/local_shops_static/local-shops-panel.js?v=0.8.1"
 STORAGE_KEY = "local_shops.inbox"
 STORAGE_VERSION = 1
 DOMAIN_STORAGE_KEY = "local_shops.domain"
