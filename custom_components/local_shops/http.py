@@ -19,7 +19,7 @@ from .edit import FACT_TYPES, normalize_fact, normalize_shop
 from .review import build_fact
 from .status import public_shops
 from .store import DomainStore, InboxStore
-from .sources import extract_events, extract_relevant_text, fetch_relevant_source_text, fetch_source
+from .sources import SourceBlocked, extract_events, extract_relevant_text, fetch_relevant_source_text, fetch_source, pause_after_block
 from .profile import export_profile, profile_summary, validate_profile
 
 
@@ -313,12 +313,16 @@ class LocalShopsSourceVerifyView(HomeAssistantView):
             raise web.HTTPBadRequest(text="select a known shop")
         try:
             _, proposal = await fetch_source(self._hass, url)
+            pause = {}
+        except SourceBlocked as err:
+            # Keep the source, but ask again only after a respectful pause.
+            proposal, pause = None, {**pause_after_block({}, dt_util.utcnow(), err.retry_after), "last_error": str(err)}
         except ValueError as err:
             raise web.HTTPBadRequest(text=str(err)) from err
         # Verifying a known source again requests a fresh notice analysis.
-        source = {"id": uuid4().hex, "shop_id": shop_id, "kind": "official_website", "url": url, "authority": "first_party", "monitor": "html", "verified_at": dt_util.utcnow().isoformat(), "notice_sha256": None}
+        source = {"id": uuid4().hex, "shop_id": shop_id, "kind": "official_website", "url": url, "authority": "first_party", "monitor": "html", "verified_at": dt_util.utcnow().isoformat(), "notice_sha256": None, **pause}
         await self._store.async_save_source(source)
-        return self.json({"source": source, "proposal": proposal, "structured": proposal is not None})
+        return self.json({"source": source, "proposal": proposal, "structured": proposal is not None, "paused": bool(pause)})
 
 
 class LocalShopsCitySourcesView(HomeAssistantView):

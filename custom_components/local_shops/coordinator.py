@@ -15,7 +15,10 @@ from uuid import uuid4
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .sources import extract_dated_notices, extract_events, fetch_relevant_source_text, fetch_source, normalized_snapshot
+from .sources import (
+    SourceBlocked, extract_dated_notices, extract_events, fetch_relevant_source_text, fetch_source, is_paused,
+    normalized_snapshot, pause_after_block, pause_after_success,
+)
 from .calendar_feed import fetch_calendar
 from .const import EVENT_NOTICE
 from .notices import (
@@ -34,6 +37,7 @@ class SourceRefreshCoordinator:
         self._inbox = inbox
         self._calendar_url = calendar_url
         self._running = False
+        self._blocked: SourceBlocked | None = None
         self.last_run = None
         self.last_summary: dict[str, int] | None = None
         self._listeners: set = set()
@@ -41,6 +45,14 @@ class SourceRefreshCoordinator:
     def configure(self, calendar_url: str | None) -> None:
         """Apply config-entry options while retaining registered API views."""
         self._calendar_url = calendar_url
+
+    async def _async_fetch(self, url: str, fetch=fetch_source) -> Any:
+        """Fetch a source and remember when the site declines automated requests."""
+        try:
+            return await fetch(self._hass, url)
+        except SourceBlocked as err:
+            self._blocked = err
+            raise
 
     def add_listener(self, listener):
         """Subscribe native entities to completed refreshes."""
@@ -65,7 +77,12 @@ class SourceRefreshCoordinator:
                     # Never expose a private calendar URL through an error message.
                     summary["errors"] += 1
             sources = [item for item in self._domain.data()["sources"] if item.get("url") and item.get("monitor") in {"html", "events_html", "ai_events_html", "region_notices"}]
+            blocked_hosts: set[str] = set()
             for source in sources:
+                if is_paused(source, dt_util.utcnow()) or _host(source["url"]) in blocked_hosts:
+                    summary["paused"] = summary.get("paused", 0) + 1
+                    continue
+                self._blocked = None
                 if source.get("monitor") == "events_html":
                     result = await self._async_refresh_city_source(source)
                 elif source.get("monitor") == "ai_events_html":
@@ -74,6 +91,14 @@ class SourceRefreshCoordinator:
                     result = await self._async_refresh_region_source(source)
                 else:
                     result = await self._async_refresh_source(source)
+                if self._blocked is not None:
+                    # Other pages of the same site wait for the next run as well.
+                    blocked_hosts.add(_host(source["url"]))
+                    pause = pause_after_block(source, dt_util.utcnow(), self._blocked.retry_after)
+                else:
+                    pause = pause_after_success(source, dt_util.utcnow())
+                if pause:
+                    await self._domain.async_update_source(source["id"], pause)
                 summary["checked"] += 1
                 summary[result] += 1
         finally:
@@ -87,7 +112,7 @@ class SourceRefreshCoordinator:
     async def _async_refresh_source(self, source: dict[str, Any]) -> str:
         checked_at = dt_util.utcnow().isoformat()
         try:
-            html, proposal = await fetch_source(self._hass, source["url"])
+            html, proposal = await self._async_fetch(source["url"])
         except Exception as err:
             await self._domain.async_update_source(source["id"], {"last_checked": checked_at, "last_error": str(err)[:300]})
             return "errors"
@@ -133,7 +158,7 @@ class SourceRefreshCoordinator:
         """Look for tracked shops in regional news or city announcements."""
         checked_at = dt_util.utcnow().isoformat()
         try:
-            body, _ = await fetch_source(self._hass, source["url"])
+            body, _ = await self._async_fetch(source["url"])
         except Exception as err:
             await self._domain.async_update_source(source["id"], {"last_checked": checked_at, "last_error": str(err)[:300]})
             return "errors"
@@ -213,7 +238,7 @@ class SourceRefreshCoordinator:
         """Discover structured events without activating them automatically."""
         checked_at = dt_util.utcnow().isoformat()
         try:
-            html, _ = await fetch_source(self._hass, source["url"])
+            html, _ = await self._async_fetch(source["url"])
             events = extract_events(html)
         except Exception as err:
             await self._domain.async_update_source(source["id"], {"last_checked": checked_at, "last_error": str(err)[:300]})
@@ -249,7 +274,7 @@ class SourceRefreshCoordinator:
         """Use AI only after relevant unstructured page content changes."""
         checked_at = dt_util.utcnow().isoformat()
         try:
-            current = await fetch_relevant_source_text(self._hass, source["url"])
+            current = await self._async_fetch(source["url"], fetch_relevant_source_text)
         except Exception as err:
             await self._domain.async_update_source(source["id"], {"last_checked": checked_at, "last_error": str(err)[:300]})
             return "errors"

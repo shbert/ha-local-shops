@@ -89,6 +89,10 @@ actions:
       message: "{{ trigger.event.data.message }}"
 ```
 
+Sites that decline automated requests (HTTP 403 or 429) are respected: the
+integration identifies itself honestly, pauses one day, doubles the pause up to
+two weeks while the refusal lasts, and afterwards asks at most once a day.
+
 News feeds are added through the API:
 `POST /api/local_shops/city-sources` with `name`, `url`, and
 `"monitor": "region_notices"`. Pages behind a login (Instagram, Facebook) cannot

@@ -7,7 +7,7 @@ import json
 import socket
 import hashlib
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -311,6 +311,33 @@ def normalized_snapshot(proposal: dict[str, Any]) -> tuple[dict[str, Any], str]:
     return snapshot, digest
 
 
+class SourceBlocked(ValueError):
+    """The site declines automated requests (HTTP 403 or 429)."""
+
+    def __init__(self, status: int, retry_after: str | None = None) -> None:
+        super().__init__(f"source returned HTTP {status}")
+        self.retry_after = int(retry_after) if retry_after and retry_after.isdigit() else 0
+
+
+def pause_after_block(source: dict[str, Any], now: datetime, retry_after: int = 0) -> dict[str, Any]:
+    """Return source changes that respect a refusal: one day, doubling up to two weeks."""
+    count = int(source.get("blocked_count") or 0) + 1
+    pause = max(timedelta(days=min(2 ** (count - 1), 14)), timedelta(seconds=min(retry_after, 30 * 86400)))
+    return {"blocked_count": count, "declines_bots": True, "next_check": (now + pause).isoformat()}
+
+
+def pause_after_success(source: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """Return source changes after an answer; sites that ever declined stay at one request a day."""
+    if not source.get("declines_bots"):
+        return {}
+    return {"blocked_count": 0, "next_check": (now + timedelta(hours=23)).isoformat()}
+
+
+def is_paused(source: dict[str, Any], now: datetime) -> bool:
+    """Return whether a source must not be requested yet."""
+    return bool(source.get("next_check")) and now < datetime.fromisoformat(source["next_check"])
+
+
 async def fetch_source(hass, url: str) -> tuple[str, dict[str, Any] | None]:
     """Fetch one public HTTPS page; only same-site redirects, never LAN hosts."""
     for _ in range(4):
@@ -342,6 +369,8 @@ async def _fetch_once(hass, url: str) -> tuple[str, str | None]:
     async with session.get(url, allow_redirects=False, headers={"User-Agent": "Home Assistant Local Shops/0.1"}) as response:
         if response.status in {301, 302, 303, 307, 308} and response.headers.get("Location"):
             return "", response.headers["Location"]
+        if response.status in {403, 429}:
+            raise SourceBlocked(response.status, response.headers.get("Retry-After"))
         if response.status != 200:
             raise ValueError(f"source returned HTTP {response.status}")
         chunks, size = [], 0
