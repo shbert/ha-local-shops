@@ -8,6 +8,8 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
+from .public_holidays import REGIONS
+
 FACT_TYPES = {
     "closure", "changed_hours", "special_opening",
     "operational_advisory", "observed_attendance",
@@ -60,6 +62,11 @@ def normalize_shop(payload: dict[str, Any], existing: dict[str, Any] | None = No
         "notice": str(payload.get("notice", item.get("notice", "Keine aktuelle Meldung"))).strip()[:500],
         "freshness": str(payload.get("freshness", item.get("freshness", "Heute"))).strip()[:40],
     })
+    if "holiday_region" in payload:
+        region = str(payload["holiday_region"] or "").strip()
+        if region and region not in REGIONS:
+            raise ValueError("unknown holiday region")
+        item["holiday_region"] = region
     if "schedule" in payload:
         item["schedule"] = _schedule(payload["schedule"])
         item.pop("schedule_kind", None)

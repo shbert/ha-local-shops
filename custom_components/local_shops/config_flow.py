@@ -13,6 +13,7 @@ from .calendar_feed import fetch_calendar
 from .const import (
     CONF_CALENDAR_URL,
     CONF_CITY_NAME,
+    CONF_HOLIDAY_REGION,
     CONF_REFRESH_HOURS,
     DEFAULT_REFRESH_HOURS,
     DEFAULT_CITY_NAME,
@@ -20,6 +21,9 @@ from .const import (
     MAX_REFRESH_HOURS,
     MIN_REFRESH_HOURS,
 )
+from .public_holidays import REGIONS
+
+HOLIDAY_REGIONS = ("", *REGIONS)
 
 
 def _schema(values: dict[str, Any] | None = None) -> vol.Schema:
@@ -32,6 +36,9 @@ def _schema(values: dict[str, Any] | None = None) -> vol.Schema:
             vol.Optional(
                 CONF_CALENDAR_URL, default=values.get(CONF_CALENDAR_URL, "")
             ): str,
+            vol.Optional(
+                CONF_HOLIDAY_REGION, default=values.get(CONF_HOLIDAY_REGION, "")
+            ): vol.In(HOLIDAY_REGIONS),
             vol.Required(
                 CONF_REFRESH_HOURS,
                 default=values.get(CONF_REFRESH_HOURS, DEFAULT_REFRESH_HOURS),

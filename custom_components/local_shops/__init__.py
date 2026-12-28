@@ -17,6 +17,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import (
     CONF_CALENDAR_URL,
     CONF_CITY_NAME,
+    CONF_HOLIDAY_REGION,
     CONF_REFRESH_HOURS,
     DEFAULT_REFRESH_HOURS,
     DEFAULT_CITY_NAME,
@@ -92,6 +93,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         domain_store = runtime["domain"]
         coordinator = runtime["coordinator"]
     coordinator.configure(options.get(CONF_CALENDAR_URL) or None)
+    domain_store.set_holiday_region(options.get(CONF_HOLIDAY_REGION))
     hass.data[DOMAIN][entry.entry_id] = runtime
 
     async def _scheduled_refresh(_now) -> None:

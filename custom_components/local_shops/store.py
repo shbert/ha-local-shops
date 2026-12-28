@@ -96,6 +96,10 @@ class DomainStore:
         """Return the normalized domain document."""
         return self._data
 
+    def set_holiday_region(self, region: str | None) -> None:
+        """Apply the configured public-holiday region to status calculation."""
+        self._data["holiday_region"] = region or None
+
     async def async_add_fact(self, fact: dict[str, Any]) -> None:
         """Persist a normalized fact."""
         self._data["facts"].append(fact)

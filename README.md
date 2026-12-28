@@ -6,9 +6,10 @@ scattered across websites, social media, local press, and physical signs — plu
 the city events that affect them.
 
 Everything lives inside Home Assistant: no external backend, no cloud account.
-Sources are checked deterministically on a schedule; AI is optional, invoked
-only for changed, unstructured content, and every AI or crawler result goes
-through an explicit review inbox before it touches your data.
+Sources are checked deterministically on a schedule; AI is optional and invoked
+only for changed, unstructured content. Dated opening-hour notices that a
+shop's own page literally proves are applied and announced; everything else
+goes through an explicit review inbox before it touches your data.
 
 > The user interface is currently German-first.
 
@@ -18,12 +19,18 @@ through an explicit review inbox before it touches your data.
   directory, calendar, review inbox, and management views.
 - **Time-aware shop status** from weekly schedules, dated exceptions, seasonal
   market hours, and parent/tenant dependencies (e.g. a shop inside a market).
+- **Opening-hour notices**: every shop website is searched for vacation,
+  holiday, and special-opening notices, including dialogs rendered by
+  JavaScript. Local news feeds and city pages can be watched for tracked shops.
+- **Public holidays** for all German states (optional): shops are closed, a
+  weekly market moves to the preceding working day, Christmas Eve ends at 14:00.
 - **Review-first data flow**: photo uploads, first-party website changes,
   structured (Schema.org) and unstructured city event pages all produce
   deduplicated inbox proposals that require explicit accept/reject, with undo.
 - **Cost-aware monitoring**: deterministic text baselines and change excerpts
   first; Home Assistant AI Task is only called after a real change.
-- **Native entities**: shop status sensors, a combined read-only calendar,
+- **Native entities**: shop status sensors with `exception_today` and
+  `exception_text` (deviations of the next eight days), a combined read-only calendar,
   a manual refresh button, and privacy-aware diagnostics.
 - **Optional private iCalendar feed** (read-only) for city events.
 - **Portable city profiles**: export your reviewed dataset and import it into
@@ -53,16 +60,46 @@ directory, restart, and add the integration from Devices & services.
 ## Setup
 
 The config flow asks for the city name, an optional private read-only
-iCalendar URL for city events, and the source refresh interval. A new
+iCalendar URL for city events, the holiday region, and the source refresh
+interval. A new
 installation starts with an empty city profile: create shops manually, let the
 guided AI dialogs draft them, or import a city profile exported from another
 Local Shops installation (dashboard → Verwalten → Stadtprofil).
+
+## Opening-hour notices
+
+Attach a shop's website in the dashboard. When its opening-hour wording
+changes, two independent AI Task runs extract dated exceptions. An entry is
+only applied if its quote and date literally occur in the page text and both
+runs agree or complement each other; doubtful ones wait in the inbox. Entries
+made by a person always win, and a removed finding does not come back. Unchanged
+pages are looked at again once a week.
+
+Every finding fires the event `local_shops_notice`, for example to notify a
+phone:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: local_shops_notice
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: "{{ 'Opening hours updated' if trigger.event.data.applied else 'Please review opening hours' }}"
+      message: "{{ trigger.event.data.message }}"
+```
+
+News feeds are added through the API:
+`POST /api/local_shops/city-sources` with `name`, `url`, and
+`"monitor": "region_notices"`. Pages behind a login (Instagram, Facebook) cannot
+be read; upload a screenshot in the inbox instead.
 
 ## Data safety principles
 
 - Facts are never deleted because a source became unreachable or its content
   vanished; fetch failures are health states, not evidence.
-- Nothing a crawler or model proposes is activated without review.
+- Only dated notices literally proven by a source are activated automatically,
+  always with an announcement and undo. All other proposals need review.
 - Evidence images are stored privately inside Home Assistant with SHA-256
   duplicate detection.
 - Diagnostics redact private URLs.

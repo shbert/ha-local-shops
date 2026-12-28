@@ -4,10 +4,12 @@ DOMAIN = "local_shops"
 CONF_CALENDAR_URL = "calendar_url"
 CONF_REFRESH_HOURS = "refresh_hours"
 CONF_CITY_NAME = "city_name"
+CONF_HOLIDAY_REGION = "holiday_region"
+EVENT_NOTICE = "local_shops_notice"
 DEFAULT_CITY_NAME = ""
 PLATFORMS = ["sensor", "button", "calendar"]
 PANEL_URL_PATH = "local-shops"
-PANEL_MODULE_URL = "/local_shops_static/local-shops-panel.js?v=0.8.1"
+PANEL_MODULE_URL = "/local_shops_static/local-shops-panel.js?v=0.9.0"
 STORAGE_KEY = "local_shops.inbox"
 STORAGE_VERSION = 1
 DOMAIN_STORAGE_KEY = "local_shops.domain"

@@ -9,6 +9,6 @@
   ],
   "documentation": "https://github.com/shbert/ha-local-shops",
   "iot_class": "local_push",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "issue_tracker": "https://github.com/shbert/ha-local-shops/issues"
 }

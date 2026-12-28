@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 from datetime import date, datetime
 from difflib import SequenceMatcher
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from homeassistant.core import HomeAssistant
@@ -15,6 +17,11 @@ from homeassistant.util import dt as dt_util
 
 from .sources import extract_dated_notices, extract_events, fetch_relevant_source_text, fetch_source, normalized_snapshot
 from .calendar_feed import fetch_calendar
+from .const import EVENT_NOTICE
+from .notices import (
+    describe_notice, feed_items, fingerprint as notice_fingerprint, focus_lines, has_dated_notice, merge_notices, module_scripts,
+    notice_instructions, notice_key, notice_structure, plan_notices, recheck_due, script_lines, shop_mentions, validate_notices, visible_lines,
+)
 from .store import DomainStore, InboxStore
 
 
@@ -57,12 +64,14 @@ class SourceRefreshCoordinator:
                 except Exception:
                     # Never expose a private calendar URL through an error message.
                     summary["errors"] += 1
-            sources = [item for item in self._domain.data()["sources"] if item.get("url") and item.get("monitor") in {"html", "events_html", "ai_events_html"}]
+            sources = [item for item in self._domain.data()["sources"] if item.get("url") and item.get("monitor") in {"html", "events_html", "ai_events_html", "region_notices"}]
             for source in sources:
                 if source.get("monitor") == "events_html":
                     result = await self._async_refresh_city_source(source)
                 elif source.get("monitor") == "ai_events_html":
                     result = await self._async_refresh_ai_city_source(source)
+                elif source.get("monitor") == "region_notices":
+                    result = await self._async_refresh_region_source(source)
                 else:
                     result = await self._async_refresh_source(source)
                 summary["checked"] += 1
@@ -78,13 +87,19 @@ class SourceRefreshCoordinator:
     async def _async_refresh_source(self, source: dict[str, Any]) -> str:
         checked_at = dt_util.utcnow().isoformat()
         try:
-            _, proposal = await fetch_source(self._hass, source["url"])
+            html, proposal = await fetch_source(self._hass, source["url"])
         except Exception as err:
             await self._domain.async_update_source(source["id"], {"last_checked": checked_at, "last_error": str(err)[:300]})
             return "errors"
-        if not proposal:
-            await self._domain.async_update_source(source["id"], {"last_checked": checked_at, "last_error": "No structured business data found"})
-            return "errors"
+        noticed = await self._async_check_notices(source, await self._async_page_text(html, source["url"]), checked_at)
+        if not proposal or noticed == "errors":
+            # Notices are useful without schema.org data; keep a notice error visible.
+            return noticed
+        structured = await self._async_compare_structured(source, proposal, checked_at)
+        return "changed" if "changed" in (noticed, structured) else "unchanged"
+
+    async def _async_compare_structured(self, source: dict[str, Any], proposal: dict[str, Any], checked_at: str) -> str:
+        """Propose differences in machine-readable regular business data."""
         normalized, fingerprint = normalized_snapshot(proposal)
         previous = source.get("snapshot")
         changes: dict[str, Any] = {"last_checked": checked_at, "last_error": None, "snapshot": normalized, "snapshot_sha256": fingerprint}
@@ -100,6 +115,99 @@ class SourceRefreshCoordinator:
         if duplicate is None:
             await self._inbox.async_add({"id": uuid4().hex, "kind": "source_change", "created_at": checked_at, "status": "new", "shop": source["shop_id"], "source_id": source["id"], "source_url": source["url"], "proposal": normalized, "previous": previous, "fingerprint": fingerprint, "note": "Strukturierte Daten der offiziellen Quelle haben sich geändert"})
         return "changed"
+
+    async def _async_page_text(self, html: str, url: str) -> str:
+        """Return opening-hour wording from markup and script-rendered dialogs."""
+        parts = [focus_lines(visible_lines(html))]
+        for script_url in module_scripts(html, url):
+            if not script_url.startswith("https://") or _host(script_url) != _host(url):
+                continue
+            try:
+                script, _ = await fetch_source(self._hass, script_url)
+            except Exception:  # A missing bundle must not hide notices in the markup.
+                continue
+            parts.append(focus_lines(await self._hass.async_add_executor_job(script_lines, script)))
+        return "\n".join(filter(None, parts))[:20_000]
+
+    async def _async_refresh_region_source(self, source: dict[str, Any]) -> str:
+        """Look for tracked shops in regional news or city announcements."""
+        checked_at = dt_util.utcnow().isoformat()
+        try:
+            body, _ = await fetch_source(self._hass, source["url"])
+        except Exception as err:
+            await self._domain.async_update_source(source["id"], {"last_checked": checked_at, "last_error": str(err)[:300]})
+            return "errors"
+        lines = shop_mentions(feed_items(body) or visible_lines(body), self._domain.data()["shops"])
+        return await self._async_check_notices(source, "\n".join(lines)[:20_000], checked_at)
+
+    async def _async_check_notices(self, source: dict[str, Any], text: str, checked_at: str) -> str:
+        """Analyze changed notice text once and apply grounded exceptions."""
+        shops = [shop for shop in self._domain.data()["shops"] if source.get("shop_id") in (None, shop["id"])]
+        current = notice_fingerprint(text)
+        state = {"last_checked": checked_at, "last_error": None}
+        unchanged = source.get("notice_sha256") == current and not recheck_due(source.get("notice_last_ai"), dt_util.utcnow())
+        if unchanged or not has_dated_notice(text):
+            await self._domain.async_update_source(source["id"], {**state, "notice_sha256": current})
+            return "unchanged"
+        today = dt_util.now().date()
+        request = {
+            "task_name": f"Local Shops notices: {source.get('name') or source.get('shop_id') or source['id']}",
+            "instructions": notice_instructions(text, today, shops, self._domain.data().get("city_name", "")),
+            "structure": notice_structure(),
+        }
+        try:
+            # Models occasionally skip an entry, and unchanged text is not analyzed again soon.
+            responses = await asyncio.gather(*(
+                self._hass.services.async_call("ai_task", "generate_data", dict(request), blocking=True, return_response=True)
+                for _ in range(2)
+            ))
+            passes = [
+                validate_notices(response.get("data", response).get("notices", []), text, today, shops, third_party=not source.get("shop_id"))
+                for response in responses
+            ]
+        except Exception as err:
+            # The fingerprint stays old, so the next run tries again.
+            await self._domain.async_update_source(source["id"], {**state, "last_error": f"AI Task failed: {str(err)[:250]}"})
+            return "errors"
+        found = merge_notices(*passes)
+        applied = await self._async_apply_notices(source, found, checked_at)
+        await self._domain.async_update_source(source["id"], {**state, "notice_sha256": current, "notice_last_ai": checked_at, "notice_count": len(found)})
+        return "changed" if applied else "unchanged"
+
+    async def _async_apply_notices(self, source: dict[str, Any], found: list[dict[str, Any]], checked_at: str) -> int:
+        """Activate certain findings, queue doubtful ones, and announce both."""
+        records = [item for item in self._inbox.items() if item.get("kind") == "shop_notice"]
+        handled = {notice_key(item["notice"]) for item in records if item.get("status") in {"rejected", "new"}}
+        names = {shop["id"]: shop["name"] for shop in self._domain.data()["shops"]}
+        certain = [item for item in found if item["certain"]]
+        add, outdated = plan_notices(certain, self._domain.data()["facts"], handled, source["id"])
+        doubtful, _ = plan_notices([item for item in found if not item["certain"]], self._domain.data()["facts"], handled, source["id"])
+        for fact_id in outdated:
+            await self._domain.async_delete_fact(fact_id)
+            for record in records:
+                if record.get("fact_id") == fact_id:
+                    await self._inbox.async_update(record["id"], {"status": "replaced", "fact_id": None})
+        for notice, active in [*((item, True) for item in add), *((item, False) for item in doubtful)]:
+            message = describe_notice(names.get(notice["shop_id"], notice["shop_id"]), notice)
+            fact_id = None
+            if active:
+                fact_id = uuid4().hex
+                fact = {key: notice[key] for key in ("shop_id", "type", "start", "end", "reason", "intervals") if key in notice}
+                await self._domain.async_save_fact({
+                    **fact, "id": fact_id, "status": "active", "provenance": "auto_web", "confidence": "auto_detected",
+                    "source_id": source["id"], "source_url": source["url"], "observed_at": checked_at, "quote": notice["quote"],
+                })
+            await self._inbox.async_add({
+                "id": uuid4().hex, "kind": "shop_notice", "created_at": checked_at, "status": "active" if active else "new",
+                "shop": notice["shop_id"], "fact_id": fact_id, "source_id": source["id"], "source_url": source["url"],
+                "notice": {key: value for key, value in notice.items() if key != "quote"},
+                "note": f"{'Automatisch übernommen' if active else 'Bitte prüfen'}: {message} – „{notice['quote'][:300]}“",
+            })
+            self._hass.bus.async_fire(EVENT_NOTICE, {
+                **{key: value for key, value in notice.items() if key != "certain"},
+                "shop_name": names.get(notice["shop_id"]), "applied": active, "message": message, "source_url": source["url"],
+            })
+        return len(add) + len(doubtful)
 
     async def _async_refresh_city_source(self, source: dict[str, Any]) -> str:
         """Discover structured events without activating them automatically."""
@@ -213,6 +321,10 @@ class SourceRefreshCoordinator:
                 "note": f"{'AI' if used_ai else 'Datumsparser'} hat {len(events)} Veranstaltung(en) oder Stadthinweis(e) erkannt",
             })
         return "changed"
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").removeprefix("www.")
 
 
 def _changed_excerpt(previous: str, current: str, context: int = 2) -> str:

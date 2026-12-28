@@ -8,6 +8,7 @@
         "data": {
           "city_name": "Stadt",
           "calendar_url": "Private iCalendar-URL (optional)",
+          "holiday_region": "Feiertage nach Bundesland (leer = keine; BY-MH = mit Mariä Himmelfahrt)",
           "refresh_hours": "Prüfintervall in Stunden"
         }
       }
@@ -28,6 +29,7 @@
         "data": {
           "city_name": "Stadt",
           "calendar_url": "Private iCalendar-URL (optional)",
+          "holiday_region": "Feiertage nach Bundesland (leer = keine; BY-MH = mit Mariä Himmelfahrt)",
           "refresh_hours": "Prüfintervall in Stunden"
         }
       }

@@ -312,7 +312,24 @@ def normalized_snapshot(proposal: dict[str, Any]) -> tuple[dict[str, Any], str]:
 
 
 async def fetch_source(hass, url: str) -> tuple[str, dict[str, Any] | None]:
-    """Fetch one public HTTPS page without following redirects or reaching LAN hosts."""
+    """Fetch one public HTTPS page; only same-site redirects, never LAN hosts."""
+    for _ in range(4):
+        text, location = await _fetch_once(hass, url)
+        if location is None:
+            return text, extract_business(text)
+        target = urljoin(url, location)
+        if _site(target) != _site(url):
+            raise ValueError("source redirects to another site")
+        url = target
+    raise ValueError("source redirects too often")
+
+
+def _site(url: str) -> str:
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+async def _fetch_once(hass, url: str) -> tuple[str, str | None]:
+    """Return the body, or the redirect target of a single validated request."""
     parsed = urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("source URL must be a public HTTPS URL")
@@ -323,6 +340,8 @@ async def fetch_source(hass, url: str) -> tuple[str, dict[str, Any] | None]:
 
     session = async_get_clientsession(hass)
     async with session.get(url, allow_redirects=False, headers={"User-Agent": "Home Assistant Local Shops/0.1"}) as response:
+        if response.status in {301, 302, 303, 307, 308} and response.headers.get("Location"):
+            return "", response.headers["Location"]
         if response.status != 200:
             raise ValueError(f"source returned HTTP {response.status}")
         chunks, size = [], 0
@@ -332,4 +351,4 @@ async def fetch_source(hass, url: str) -> tuple[str, dict[str, Any] | None]:
                 raise ValueError("source page is larger than 2 MiB")
             chunks.append(chunk)
         text = b"".join(chunks).decode(response.charset or "utf-8", "replace")
-    return text, extract_business(text)
+    return text, None

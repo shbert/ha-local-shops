@@ -58,6 +58,9 @@ class LocalShopSensor(LocalShopsEntity, SensorEntity):
             "notice": shop.get("notice"),
             "freshness": shop.get("freshness"),
             "source_count": shop.get("sources", 0),
+            "exception_today": shop.get("exceptionToday", False),
+            "exception_text": shop.get("exceptionText"),
+            "exceptions": shop.get("exceptions", []),
         }
 
 

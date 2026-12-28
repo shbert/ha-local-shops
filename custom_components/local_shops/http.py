@@ -125,6 +125,28 @@ class LocalShopsFactsView(HomeAssistantView):
         return self.json({"fact": fact, "closure": closure}, status_code=201)
 
 
+class LocalShopsFactView(HomeAssistantView):
+    """Delete one calendar fact."""
+
+    url = "/api/local_shops/facts/{fact_id}"
+    name = "api:local_shops:fact"
+    requires_auth = True
+
+    def __init__(self, store: DomainStore, inbox: InboxStore) -> None:
+        self._store = store
+        self._inbox = inbox
+
+    async def delete(self, request: web.Request, fact_id: str) -> web.Response:
+        if await self._store.async_delete_fact(fact_id) is None:
+            raise web.HTTPNotFound()
+        for item in self._inbox.items():
+            if item.get("fact_id") == fact_id:
+                # A removed automatic finding must not come back on the next run.
+                status = "rejected" if item.get("kind") == "shop_notice" else "new"
+                await self._inbox.async_update(item["id"], {"status": status, "fact_id": None})
+        return self.json({"deleted": fact_id})
+
+
 class LocalShopsRelationshipsView(HomeAssistantView):
     """Create a shop availability dependency."""
 
@@ -293,7 +315,8 @@ class LocalShopsSourceVerifyView(HomeAssistantView):
             _, proposal = await fetch_source(self._hass, url)
         except ValueError as err:
             raise web.HTTPBadRequest(text=str(err)) from err
-        source = {"id": uuid4().hex, "shop_id": shop_id, "kind": "official_website", "url": url, "authority": "first_party", "monitor": "html", "verified_at": dt_util.utcnow().isoformat()}
+        # Verifying a known source again requests a fresh notice analysis.
+        source = {"id": uuid4().hex, "shop_id": shop_id, "kind": "official_website", "url": url, "authority": "first_party", "monitor": "html", "verified_at": dt_util.utcnow().isoformat(), "notice_sha256": None}
         await self._store.async_save_source(source)
         return self.json({"source": source, "proposal": proposal, "structured": proposal is not None})
 
@@ -322,6 +345,10 @@ class LocalShopsCitySourcesView(HomeAssistantView):
             html, _ = await fetch_source(self._hass, url)
         except ValueError as err:
             raise web.HTTPBadRequest(text=str(err)) from err
+        if payload.get("monitor") == "region_notices":
+            source = {"id": uuid4().hex, "scope": "city", "name": name, "kind": "region_news", "url": url, "authority": "public", "monitor": "region_notices", "verified_at": dt_util.utcnow().isoformat(), "notice_sha256": None}
+            await self._store.async_save_source(source)
+            return self.json({"source": source, "events_found": 0, "ai_fallback": False}, status_code=201)
         events = extract_events(html)
         relevant_text = await fetch_relevant_source_text(self._hass, url) if not events else ""
         now = dt_util.utcnow().isoformat()
@@ -561,7 +588,7 @@ class LocalShopsReviewView(HomeAssistantView):
                 raise web.HTTPConflict(text="Inbox item has no active fact")
             await self._domain.async_delete_fact(fact_id)
             updated = await self._inbox.async_update(
-                item_id, {"status": "new", "fact_id": None, "reviewed_at": dt_util.utcnow().isoformat()}
+                item_id, {"status": "rejected" if item.get("kind") == "shop_notice" else "new", "fact_id": None, "reviewed_at": dt_util.utcnow().isoformat()}
             )
             return self.json({"item": _public_item(updated), "deleted_fact": fact_id})
         if action != "activate":
@@ -606,6 +633,7 @@ def register_views(
     hass.http.register_view(LocalShopsShopsView(domain_store))
     hass.http.register_view(LocalShopsShopView(domain_store))
     hass.http.register_view(LocalShopsFactsView(domain_store))
+    hass.http.register_view(LocalShopsFactView(domain_store, store))
     hass.http.register_view(LocalShopsRelationshipsView(domain_store))
     hass.http.register_view(LocalShopsRelationshipView(domain_store))
     hass.http.register_view(LocalShopsProfileView(hass, domain_store))
